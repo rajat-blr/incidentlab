@@ -29,7 +29,7 @@ Security and scope rules:
   must modify at least one allowed marker, make the replay healthy, and must not preserve, relocate,
   or expand the active faulty behavior.
 - Preserve the behavior and fault fixtures for every inactive scenario.
-- Return one or two candidates through the required response schema.
+- Return one minimal candidate through the required response schema.
 - For each candidate, return the allowed path, an inclusive start_line/end_line from
   numbered_content, and the exact replacement_text for only that range.
 - Use the smallest possible line range. An empty replacement_text deletes the range.
@@ -70,7 +70,7 @@ class OpenAIRepairCandidate(BaseModel):
 
 
 class OpenAIRepairSchema(BaseModel):
-    candidates: list[OpenAIRepairCandidate] = Field(min_length=1, max_length=2)
+    candidates: list[OpenAIRepairCandidate] = Field(min_length=1, max_length=1)
 
 
 class OpenAIRepairAdapter:
@@ -95,12 +95,12 @@ class OpenAIRepairAdapter:
             response = self.client.responses.parse(  # type: ignore[union-attr]
                 model=self.model_id,
                 instructions=SYSTEM_INSTRUCTIONS,
-                input=json.dumps(model_payload, sort_keys=True, separators=(",", ":")),
+                input=json.dumps(model_payload, separators=(",", ":")),
                 text_format=OpenAIRepairSchema,
                 text={"verbosity": "low"},
                 reasoning={"effort": "low"},
                 store=False,
-                max_output_tokens=2000,
+                max_output_tokens=1400,
             )
         except OpenAIError as error:
             raise RepairError(f"OpenAI request failed: {type(error).__name__}") from error

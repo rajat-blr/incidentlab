@@ -103,6 +103,9 @@ class RepairPolicyTests(unittest.TestCase):
         self.assertEqual(
             adapter.payload["untrusted_repository_context"]["path"], "sample_service/gateway.py"
         )
+        numbered = adapter.payload["untrusted_repository_context"]["numbered_content"]
+        self.assertIn("status_masking", numbered)
+        self.assertLess(len(numbered.splitlines()), len(source.splitlines()))
         forbidden = RepairPolicy(allowed_paths=("sample_service/gateway.py",)).evaluate(
             RepairCandidateDraft(
                 unified_diff=unified_diff(self.source, self.fixed),

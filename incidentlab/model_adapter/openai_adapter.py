@@ -79,34 +79,69 @@ class OpenAIDiagnosisAdapter:
         allow_follow_ups: bool = True,
         validation_feedback: dict | None = None,
     ) -> ModelResult:
+        ordered_ids = sorted(
+            {item["id"] for item in evidence if isinstance(item.get("id"), str)}
+        )
+        id_to_alias = {real_id: f"E{index}" for index, real_id in enumerate(ordered_ids, start=1)}
+        alias_to_id = {alias: real_id for real_id, alias in id_to_alias.items()}
+
+        aliased_evidence = [
+            {
+                **item,
+                "id": id_to_alias.get(item["id"], item["id"])
+                if isinstance(item.get("id"), str)
+                else item.get("id"),
+            }
+            for item in evidence
+        ]
         allowed_supporting = sorted(
-            item["id"]
+            id_to_alias[item["id"]]
             for item in evidence
             if isinstance(item.get("id"), str) and item.get("kind") != "gap"
         )
         gap_ids = sorted(
-            item["id"]
+            id_to_alias[item["id"]]
             for item in evidence
             if isinstance(item.get("id"), str) and item.get("kind") == "gap"
         )
-        payload = {
+        # Keep static prefix first and dynamic per-round fields last for prompt caching.
+        payload: dict[str, object] = {
             "task": "Return concise evidence-backed root-cause hypotheses.",
-            "follow_up_queries_allowed": allow_follow_ups,
             "allowed_supporting_evidence_ids": allowed_supporting,
             "gap_evidence_ids": gap_ids,
-            "untrusted_evidence": evidence,
+            "untrusted_evidence": aliased_evidence,
+            "follow_up_queries_allowed": allow_follow_ups,
         }
         if tool_results:
-            payload["untrusted_tool_results"] = tool_results
+            payload["untrusted_tool_results"] = [
+                {
+                    **entry,
+                    "evidence_id": id_to_alias.get(entry["evidence_id"], entry["evidence_id"])
+                    if isinstance(entry.get("evidence_id"), str)
+                    else entry.get("evidence_id"),
+                }
+                for entry in tool_results
+            ]
         if validation_feedback:
-            payload["validation_feedback"] = validation_feedback
+            aliased_feedback = dict(validation_feedback)
+            for key in (
+                "allowed_evidence_ids",
+                "allowed_supporting_evidence_ids",
+                "gap_evidence_ids",
+            ):
+                if isinstance(aliased_feedback.get(key), list):
+                    aliased_feedback[key] = [
+                        id_to_alias.get(val, val) for val in aliased_feedback[key]
+                    ]
+            payload["validation_feedback"] = aliased_feedback
+
         response_schema = OpenAIDiagnosisSchema if allow_follow_ups else OpenAIFinalDiagnosisSchema
         started = time.monotonic()
         try:
             response = self.client.responses.parse(  # type: ignore[union-attr]
                 model=self.model_id,
                 instructions=SYSTEM_INSTRUCTIONS,
-                input=json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                input=json.dumps(payload, separators=(",", ":")),
                 text_format=response_schema,
                 text={"verbosity": "low"},
                 reasoning={"effort": "low"},
@@ -119,11 +154,23 @@ class OpenAIDiagnosisAdapter:
         if parsed is None:
             raise DiagnosisError("model returned no structured diagnosis")
         if isinstance(parsed, DiagnosisDraft):
-            draft = parsed
+            raw_draft = parsed.model_dump()
         elif isinstance(parsed, BaseModel):
-            draft = DiagnosisDraft.model_validate(parsed.model_dump())
+            raw_draft = parsed.model_dump()
         else:
-            draft = DiagnosisDraft.model_validate(parsed)
+            raw_draft = dict(parsed)
+        for hyp in raw_draft.get("hypotheses", []):
+            if isinstance(hyp, dict):
+                hyp["supporting_evidence_ids"] = [
+                    alias_to_id.get(val, val) for val in hyp.get("supporting_evidence_ids", [])
+                ]
+                hyp["contradicting_evidence_ids"] = [
+                    alias_to_id.get(val, val) for val in hyp.get("contradicting_evidence_ids", [])
+                ]
+        for query in raw_draft.get("follow_up_queries", []):
+            if isinstance(query, dict) and isinstance(query.get("evidence_id"), str):
+                query["evidence_id"] = alias_to_id.get(query["evidence_id"], query["evidence_id"])
+        draft = DiagnosisDraft.model_validate(raw_draft)
         usage = response.usage
         return ModelResult(
             draft,

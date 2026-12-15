@@ -177,7 +177,7 @@ class OpenAIAdapterTests(unittest.TestCase):
                 OpenAIDiagnosisAdapter()
 
     def test_adapter_uses_structured_response_schema(self) -> None:
-        draft = DiagnosisDraft(hypotheses=[hypothesis("ev-1")])
+        draft = DiagnosisDraft(hypotheses=[hypothesis("E1")])
         response = SimpleNamespace(
             output_parsed=draft,
             usage=SimpleNamespace(input_tokens=7, output_tokens=3),
@@ -192,7 +192,7 @@ class OpenAIAdapterTests(unittest.TestCase):
                 {"id": "ev-gap", "kind": "gap"},
             ]
         )
-        self.assertIs(result.draft, draft)
+        self.assertEqual(result.draft.hypotheses[0].supporting_evidence_ids, ["ev-1"])
         self.assertEqual(calls[0]["text_format"], OpenAIDiagnosisSchema)
         self.assertEqual(calls[0]["text"], {"verbosity": "low"})
         self.assertEqual(calls[0]["reasoning"], {"effort": "low"})
@@ -200,8 +200,8 @@ class OpenAIAdapterTests(unittest.TestCase):
         self.assertEqual(calls[0]["model"], "test-model")
         payload = __import__("json").loads(calls[0]["input"])
         self.assertNotIn("allowed_evidence_ids", payload)
-        self.assertEqual(payload["allowed_supporting_evidence_ids"], ["ev-1"])
-        self.assertEqual(payload["gap_evidence_ids"], ["ev-gap"])
+        self.assertEqual(payload["allowed_supporting_evidence_ids"], ["E1"])
+        self.assertEqual(payload["gap_evidence_ids"], ["E2"])
         self.assertEqual(result.usage, Usage(7, 3, result.usage.latency_ms))
 
     def test_adapter_omits_follow_up_queries_when_disallowed(self) -> None:

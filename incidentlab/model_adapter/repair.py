@@ -58,6 +58,37 @@ class RepairGenerationResult:
     usage: Usage
 
 
+SOURCE_WINDOW_RADIUS = 35
+
+
+def _focused_numbered_source(pinned_source: str, markers: tuple[str, ...]) -> str:
+    """Return line-numbered source focused around active scenario markers."""
+    lines = pinned_source.splitlines()
+    if not lines:
+        return ""
+    if not markers:
+        return "\n".join(f"{n}: {line}" for n, line in enumerate(lines, start=1))
+    hit_indices = [
+        idx for idx, line in enumerate(lines) if any(marker in line for marker in markers)
+    ]
+    if not hit_indices:
+        return "\n".join(f"{n}: {line}" for n, line in enumerate(lines, start=1))
+    ranges: list[list[int]] = []
+    for idx in hit_indices:
+        start = max(0, idx - SOURCE_WINDOW_RADIUS)
+        end = min(len(lines) - 1, idx + SOURCE_WINDOW_RADIUS)
+        if ranges and start <= ranges[-1][1] + 2:
+            ranges[-1][1] = max(ranges[-1][1], end)
+        else:
+            ranges.append([start, end])
+    chunks: list[str] = []
+    for start, end in ranges:
+        if chunks:
+            chunks.append("...")
+        chunks.extend(f"{idx + 1}: {lines[idx]}" for idx in range(start, end + 1))
+    return "\n".join(chunks)
+
+
 def generate_repairs(
     run_id: UUID,
     target_commit: str,
@@ -82,29 +113,25 @@ def generate_repairs(
         for key in ("statuses", "responses", "failure")
         if key in reproduction
     }
+    markers = SCENARIO_CHANGED_SOURCE_MARKERS.get(scenario_id or "", ())
     payload = {
         "task": (
             "Propose a minimal repair for the approved root-cause hypothesis and active "
             "incident scenario. Make the active scenario replay healthy without changing other "
             "scenario fixtures."
         ),
+        "allowed_files": list(repair_policy.allowed_paths),
         "active_scenario_id": scenario_id,
         "active_fault_mode": SCENARIO_FAULT_MODES.get(scenario_id or ""),
-        "allowed_changed_source_markers": list(
-            SCENARIO_CHANGED_SOURCE_MARKERS.get(scenario_id or "", ())
-        ),
-        "target_commit": target_commit,
-        "approved_hypothesis": compact_hypothesis,
-        "failing_reproduction": compact_reproduction,
-        "allowed_files": list(repair_policy.allowed_paths),
+        "allowed_changed_source_markers": list(markers),
         "untrusted_repository_context": {
             "path": source_path,
             "content": pinned_source,
-            "numbered_content": "\n".join(
-                f"{number}: {line}"
-                for number, line in enumerate(pinned_source.splitlines(), start=1)
-            ),
+            "numbered_content": _focused_numbered_source(pinned_source, markers),
         },
+        "target_commit": target_commit,
+        "approved_hypothesis": compact_hypothesis,
+        "failing_reproduction": compact_reproduction,
     }
     decisions: list[PolicyDecision] = []
     candidates: list[RepairCandidate] = []
