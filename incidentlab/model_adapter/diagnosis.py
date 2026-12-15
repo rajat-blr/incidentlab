@@ -22,7 +22,7 @@ from incidentlab.contracts.models import (
 
 PROMPT_VERSION = "diagnosis-v2"
 MAX_FOLLOW_UP_QUERIES = 2
-MAX_TOOL_RESULT_BYTES = 32_000
+MAX_TOOL_RESULT_BYTES = 4_000
 
 TOOL_KINDS = {
     "query_metric": "metric",
@@ -108,6 +108,75 @@ def _validate_lookup(request: EvidenceLookup, evidence_by_id: dict[str, Evidence
         )
 
 
+def _compact_tool_payload(tool: str, raw_content: bytes) -> str:
+    """Extract high-signal fields from verbose telemetry JSON before bounding bytes."""
+    try:
+        parsed = json.loads(raw_content)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return raw_content.decode("utf-8", errors="replace")
+    if not isinstance(parsed, dict):
+        return raw_content.decode("utf-8", errors="replace")
+
+    if tool == "fetch_trace" and isinstance(parsed.get("data"), list):
+        traces = []
+        for trace in parsed["data"][:3]:
+            if not isinstance(trace, dict):
+                continue
+            spans = []
+            for span in trace.get("spans", [])[:15]:
+                if not isinstance(span, dict):
+                    continue
+                tags = {
+                    tag["key"]: tag.get("value")
+                    for tag in span.get("tags", [])
+                    if isinstance(tag, dict)
+                    and isinstance(tag.get("key"), str)
+                    and not tag["key"].startswith(("otel.", "telemetry.", "internal."))
+                }
+                spans.append(
+                    {
+                        "op": span.get("operationName"),
+                        "dur_us": span.get("duration"),
+                        "tags": tags,
+                    }
+                )
+            traces.append({"traceID": trace.get("traceID"), "spans": spans})
+        return json.dumps({"traces": traces}, separators=(",", ":"))
+
+    if tool == "search_logs" and isinstance(parsed.get("data"), dict):
+        results = parsed["data"].get("result")
+        if isinstance(results, list):
+            lines: list[str] = []
+            for stream in results[:5]:
+                if not isinstance(stream, dict):
+                    continue
+                for entry in stream.get("values", [])[:25]:
+                    if isinstance(entry, list) and len(entry) >= 2:
+                        lines.append(str(entry[1]))
+            return json.dumps({"logs": lines}, separators=(",", ":"))
+
+    if tool == "query_metric" and isinstance(parsed.get("data"), dict):
+        results = parsed["data"].get("result")
+        if isinstance(results, list):
+            series = []
+            for item in results[:10]:
+                if not isinstance(item, dict):
+                    continue
+                values = item.get("values") or ([item["value"]] if "value" in item else [])
+                nums = [v[1] for v in values if isinstance(v, list) and len(v) >= 2]
+                series.append(
+                    {
+                        "metric": item.get("metric"),
+                        "samples": len(nums),
+                        "first": nums[0] if nums else None,
+                        "last": nums[-1] if nums else None,
+                    }
+                )
+            return json.dumps({"series": series}, separators=(",", ":"))
+
+    return raw_content.decode("utf-8", errors="replace")
+
+
 def _tool_result(
     request: EvidenceLookup,
     evidence_by_id: dict[str, EvidenceItem],
@@ -132,12 +201,14 @@ def _tool_result(
                 raise DiagnosisError(f"inner response hash mismatch for evidence: {item.id}")
     except (ValueError, TypeError, json.JSONDecodeError):
         raw_content = content
-    snippet = raw_content[:MAX_TOOL_RESULT_BYTES].decode("utf-8", errors="replace")
+    compacted = _compact_tool_payload(request.tool, raw_content)
+    encoded_compact = compacted.encode("utf-8")
+    snippet = encoded_compact[:MAX_TOOL_RESULT_BYTES].decode("utf-8", errors="replace")
     return {
         "tool": request.tool,
         "evidence_id": item.id,
         "content": redact_untrusted_text(snippet),
-        "truncated": len(raw_content) > MAX_TOOL_RESULT_BYTES,
+        "truncated": len(encoded_compact) > MAX_TOOL_RESULT_BYTES,
     }
 
 
@@ -220,6 +291,12 @@ def diagnose(
             validation_feedback={
                 "error": str(error),
                 "allowed_evidence_ids": sorted(evidence_by_id),
+                "allowed_supporting_evidence_ids": sorted(
+                    item_id for item_id, item in evidence_by_id.items() if item.kind != "gap"
+                ),
+                "gap_evidence_ids": sorted(
+                    item_id for item_id, item in evidence_by_id.items() if item.kind == "gap"
+                ),
             },
         )
         draft = _validated_draft(correction.draft)

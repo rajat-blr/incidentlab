@@ -16,7 +16,10 @@ COPY incidentlab ./incidentlab
 COPY sample_service ./sample_service
 COPY scenarios/*.public.json ./scenarios/
 
+RUN chmod -R a+rX /app
+
 ENV PATH="/app/.venv/bin:${PATH}"
 EXPOSE 8000
+USER 65532:65532
 
 CMD ["uvicorn", "incidentlab.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

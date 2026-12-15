@@ -57,7 +57,7 @@ class ScenarioSummary(Contract):
 
 
 class RunCreateRequest(Contract):
-    scenario_id: str
+    scenario_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     idempotency_key: str = Field(min_length=1, max_length=128)
 
 

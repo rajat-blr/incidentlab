@@ -19,6 +19,7 @@ from incidentlab.model_adapter.openai_repair_adapter import OpenAIRepairAdapter
 from incidentlab.model_adapter.repair import PROMPT_VERSION as REPAIR_PROMPT_VERSION
 from incidentlab.model_adapter.repair import RepairError, generate_repairs
 from incidentlab.policy.context import RepositoryContextError, read_pinned_source
+from incidentlab.reporting import assemble_report
 from sample_service.observed_replay import replay_with_telemetry
 from sample_service.scenarios import SCENARIOS, matches_results
 
@@ -58,18 +59,6 @@ async def reproduce_incident_activity(data: dict) -> dict:
         repository.record_output,
         UUID(data["run_id"]),
         "reproduction",
-        payload,
-        data["effect_key"],
-    )
-    return payload
-
-
-async def _placeholder(data: dict, column: str, payload: dict) -> dict:
-    activity.heartbeat(f"recording {column}")
-    await asyncio.to_thread(
-        repository.record_output,
-        UUID(data["run_id"]),
-        column,
         payload,
         data["effect_key"],
     )
@@ -138,7 +127,9 @@ async def diagnose_placeholder(data: dict) -> dict:
             str(error),
             f"{data['effect_key']}:rejected",
         )
-        raise ApplicationError(str(error), non_retryable=True) from error
+        raise ApplicationError(
+            str(error), type=type(error).__name__, non_retryable=True
+        ) from error
     await asyncio.to_thread(
         repository.record_diagnosis,
         run_id,
@@ -171,7 +162,9 @@ async def generate_repair_placeholder(data: dict) -> dict:
             str(error),
             f"{data['effect_key']}:rejected",
         )
-        raise ApplicationError(str(error), non_retryable=True) from error
+        raise ApplicationError(
+            str(error), type="RepairApprovalError", non_retryable=True
+        ) from error
     run = await asyncio.to_thread(repository.get_run, run_id)
     hypotheses = await asyncio.to_thread(repository.list_hypotheses, run_id)
     reproduction = await asyncio.to_thread(repository.get_run_output, run_id, "reproduction")
@@ -184,7 +177,9 @@ async def generate_repair_placeholder(data: dict) -> dict:
             str(error),
             f"{data['effect_key']}:rejected",
         )
-        raise ApplicationError(str(error), non_retryable=True) from error
+        raise ApplicationError(
+            str(error), type="RepairInputsError", non_retryable=True
+        ) from error
     confidence_order = {"high": 0, "medium": 1, "low": 2}
     hypothesis = min(
         hypotheses,
@@ -219,7 +214,9 @@ async def generate_repair_placeholder(data: dict) -> dict:
             str(error),
             f"{data['effect_key']}:rejected",
         )
-        raise ApplicationError(str(error), non_retryable=True) from error
+        raise ApplicationError(
+            str(error), type=type(error).__name__, non_retryable=True
+        ) from error
     await asyncio.to_thread(
         repository.record_repair_generation,
         run_id,
@@ -243,20 +240,6 @@ async def generate_repair_placeholder(data: dict) -> dict:
     }
 
 
-@activity.defn(name="verify_placeholder")
-async def verify_placeholder(data: dict) -> dict:
-    activity.heartbeat("verification placeholder started")
-    await asyncio.sleep(0.25)
-    return await _placeholder(
-        data,
-        "verification_placeholder",
-        {
-            "status": "INCONCLUSIVE",
-            "reason": "Independent verifier persistence and ranking arrive in PRD Step 10.",
-        },
-    )
-
-
 @activity.defn(name="finalize_verification")
 async def finalize_verification(data: dict) -> dict:
     try:
@@ -266,13 +249,32 @@ async def finalize_verification(data: dict) -> dict:
             data["effect_key"],
         )
     except ValueError as error:
-        raise ApplicationError(str(error), non_retryable=True) from error
+        raise ApplicationError(
+            str(error), type=type(error).__name__, non_retryable=True
+        ) from error
 
 
 @activity.defn(name="report_placeholder")
 async def report_placeholder(data: dict) -> dict:
-    return await _placeholder(
-        data,
-        "report_placeholder",
-        {"status": "placeholder", "format": "internal-json"},
+    """The legacy activity name is retained while persisting the real assembled report."""
+    run_id = UUID(data["run_id"])
+    run = await asyncio.to_thread(repository.get_run, run_id)
+    if run is None:
+        raise ApplicationError("run not found", type="RunNotFoundError", non_retryable=True)
+    evidence, hypotheses, candidates, verifications, events, usage = await asyncio.gather(
+        asyncio.to_thread(repository.list_evidence, run_id),
+        asyncio.to_thread(repository.list_hypotheses, run_id),
+        asyncio.to_thread(repository.list_repair_candidates, run_id),
+        asyncio.to_thread(repository.list_verifications, run_id),
+        asyncio.to_thread(repository.list_events, run_id),
+        asyncio.to_thread(repository.list_model_usage, run_id),
     )
+    report = assemble_report(run, evidence, hypotheses, candidates, verifications, events, usage)
+    await asyncio.to_thread(
+        repository.record_output,
+        run_id,
+        "report_placeholder",
+        report,
+        data["effect_key"],
+    )
+    return {"status": "persisted", "format": "json"}

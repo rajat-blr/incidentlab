@@ -4,13 +4,16 @@ import asyncio
 import hashlib
 import os
 import socket
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
@@ -39,7 +42,22 @@ from incidentlab.reporting import assemble_report, render_markdown
 from incidentlab.workflow.incident import IncidentWorkflow
 from incidentlab.workflow.worker import TASK_QUEUE
 
-app = FastAPI(title="IncidentLab", version="0.1.0")
+_temporal_client: Client | None = None
+_temporal_lock: asyncio.Lock | None = None
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    global _temporal_client, _temporal_lock
+    _temporal_lock = asyncio.Lock()
+    try:
+        yield
+    finally:
+        _temporal_client = None
+        _temporal_lock = None
+
+
+app = FastAPI(title="IncidentLab", version="0.1.0", lifespan=_lifespan)
 
 
 def scenario_root() -> Path:
@@ -94,7 +112,24 @@ def load_scenario(root: Path, scenario_id: str) -> ScenarioManifest | None:
 
 
 async def temporal_client() -> Client:
-    return await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "temporal:7233"))
+    global _temporal_client
+    if _temporal_client is not None:
+        return _temporal_client
+    lock = _temporal_lock
+    if lock is None:
+        _temporal_client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "temporal:7233"))
+        return _temporal_client
+    async with lock:
+        if _temporal_client is None:
+            _temporal_client = await Client.connect(
+                os.environ.get("TEMPORAL_ADDRESS", "temporal:7233")
+            )
+        return _temporal_client
+
+
+def _reset_temporal_client() -> None:
+    global _temporal_client
+    _temporal_client = None
 
 
 def require_run(run_id: UUID) -> IncidentRun:
@@ -105,13 +140,8 @@ def require_run(run_id: UUID) -> IncidentRun:
 
 
 def check_database() -> None:
-    url = os.environ["DATABASE_URL"]
-    engine = create_engine(url, pool_pre_ping=True)
-    try:
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-    finally:
-        engine.dispose()
+    with repository.engine().connect() as connection:
+        connection.execute(text("SELECT 1"))
 
 
 def check_temporal() -> None:
@@ -155,7 +185,7 @@ async def ready() -> dict[str, str]:
     try:
         await asyncio.to_thread(check_database)
         await asyncio.to_thread(check_temporal)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError, SQLAlchemyError) as error:
         raise HTTPException(status_code=503, detail="dependency_unavailable") from error
     return {"status": "ready"}
 
@@ -195,6 +225,7 @@ async def create_run(request: RunCreateRequest) -> IncidentRun:
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         )
     except RPCError as error:
+        _reset_temporal_client()
         raise HTTPException(status_code=503, detail="workflow_service_unavailable") from error
     return run
 
@@ -203,8 +234,9 @@ async def create_run(request: RunCreateRequest) -> IncidentRun:
 async def read_runs(
     state: RunState | None = None,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ) -> list[IncidentRun]:
-    return await asyncio.to_thread(repository.list_runs, state=state, limit=limit)
+    return await asyncio.to_thread(repository.list_runs, state=state, limit=limit, offset=offset)
 
 
 @app.get("/runs/{run_id}", response_model=IncidentRun)
@@ -330,6 +362,7 @@ async def repair_approval(run_id: UUID, request: RepairApprovalRequest) -> dict:
             IncidentWorkflow.repair_approval, request.decision
         )
     except RPCError as error:
+        _reset_temporal_client()
         raise HTTPException(status_code=503, detail="workflow_service_unavailable") from error
     return {"run_id": str(run_id), "decision": existing["decision"]}
 
@@ -353,5 +386,6 @@ async def cancel_run(run_id: UUID, request: RunCancelRequest) -> dict:
             IncidentWorkflow.request_cancel, request.actor
         )
     except RPCError as error:
+        _reset_temporal_client()
         raise HTTPException(status_code=503, detail="workflow_service_unavailable") from error
     return {"run_id": str(run_id), "cancel_requested": True}

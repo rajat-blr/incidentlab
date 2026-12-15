@@ -358,11 +358,18 @@ class OpenAIRepairAdapterTests(unittest.TestCase):
         result = adapter.generate(
             {
                 "allowed_files": [APP_PATH],
-                "untrusted_repository_context": {"path": APP_PATH, "content": "old\n"},
+                "untrusted_repository_context": {
+                    "path": APP_PATH,
+                    "content": "old\n",
+                    "numbered_content": "1: old",
+                },
             }
         )
         self.assertEqual(len(result.draft.candidates), 1)
         self.assertIn("@@ -1 +1 @@", result.draft.candidates[0].unified_diff)
+        sent = __import__("json").loads(calls[0]["input"])
+        self.assertNotIn("content", sent["untrusted_repository_context"])
+        self.assertIn("numbered_content", sent["untrusted_repository_context"])
         self.assertEqual(calls[0]["text_format"], OpenAIRepairSchema)
         self.assertEqual(calls[0]["text"], {"verbosity": "low"})
         self.assertEqual(calls[0]["reasoning"], {"effort": "low"})

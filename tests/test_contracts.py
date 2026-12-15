@@ -55,3 +55,9 @@ class ContractTests(unittest.TestCase):
     def test_run_creation_requires_idempotency_key(self) -> None:
         with self.assertRaises(ValidationError):
             RunCreateRequest(scenario_id="pool-exhaustion", idempotency_key="")
+
+    def test_run_creation_rejects_unsafe_scenario_id(self) -> None:
+        with self.assertRaises(ValidationError):
+            RunCreateRequest(scenario_id="../private/secret", idempotency_key="key-1")
+        with self.assertRaises(ValidationError):
+            RunCreateRequest(scenario_id="UPPERCASE", idempotency_key="key-1")

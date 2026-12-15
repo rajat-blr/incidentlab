@@ -64,9 +64,11 @@ services:
         - python
         - -c
         - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"
-      interval: 2s
+      interval: 15s
       timeout: 3s
-      retries: 30
+      retries: 10
+      start_period: 15s
+      start_interval: 2s
 
   worker:
     build:
@@ -93,6 +95,13 @@ services:
       collector:
         condition: service_started
     stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/worker-ready"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+      start_interval: 2s
 
   verifier:
     build:
@@ -114,10 +123,16 @@ services:
       temporal:
         condition: service_started
     healthcheck:
-      test: ["CMD", "python", "-c", "import os; os.kill(1, 0)"]
-      interval: 5s
-      timeout: 3s
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, socket, subprocess, sqlalchemy as sa; e = sa.create_engine(os.environ['DATABASE_URL']); c = e.connect(); c.execute(sa.text('SELECT 1')); c.close(); e.dispose(); h, p = os.environ.get('TEMPORAL_ADDRESS', 'temporal:7233').rsplit(':', 1); socket.create_connection((h, int(p)), timeout=2).close(); subprocess.run(['docker', 'info'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)"
+      interval: 15s
+      timeout: 5s
       retries: 10
+      start_period: 15s
+      start_interval: 3s
 
   frontend:
     build:
@@ -129,10 +144,12 @@ services:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/api/ready"]
-      interval: 2s
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/api/health"]
+      interval: 15s
       timeout: 3s
-      retries: 30
+      retries: 10
+      start_period: 10s
+      start_interval: 2s
 
 volumes:
   postgres_data:

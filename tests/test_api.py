@@ -83,8 +83,21 @@ class ApiContractTests(unittest.TestCase):
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
-        with patch("incidentlab.api.app.repository.list_runs", return_value=[run]):
+        with patch("incidentlab.api.app.repository.list_runs", return_value=[run]) as mock_list:
             with TestClient(app) as client:
-                response = client.get("/runs?state=VERIFYING")
+                response = client.get("/runs?state=VERIFYING&limit=25&offset=10")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["state"], "VERIFYING")
+        mock_list.assert_called_once_with(state=RunState.VERIFYING, limit=25, offset=10)
+
+    def test_workflow_failure_details_unwraps_root_cause(self) -> None:
+        from temporalio.exceptions import ApplicationError
+
+        from incidentlab.workflow.incident import _failure_details
+
+        inner = ApplicationError("gap evidence cannot support", type="DiagnosisError")
+        outer = RuntimeError("Activity task failed")
+        outer.__cause__ = inner
+        details = _failure_details(outer)
+        self.assertEqual(details["failure_category"], "DiagnosisError")
+        self.assertIn("gap evidence", details["failure_message"])

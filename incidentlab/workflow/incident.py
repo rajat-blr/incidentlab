@@ -13,6 +13,21 @@ ACTIVITY_RETRY = RetryPolicy(
 )
 
 
+def _failure_details(error: BaseException) -> dict[str, str]:
+    root: BaseException = error
+    while True:
+        nested = getattr(root, "cause", None) or root.__cause__
+        if nested is None or nested is root:
+            break
+        root = nested
+    category = getattr(root, "type", None) or type(root).__name__
+    message = getattr(root, "message", None) or str(root)
+    details = {"failure_category": str(category)[:128]}
+    if message:
+        details["failure_message"] = str(message)[:500]
+    return details
+
+
 @workflow.defn
 class IncidentWorkflow:
     def __init__(self) -> None:
@@ -154,7 +169,7 @@ class IncidentWorkflow:
                 run_id,
                 "FAILED",
                 "failed",
-                {"failure_category": type(error).__name__},
+                _failure_details(error),
             )
             raise
 

@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App, DiffViewer } from "./App";
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   localStorage.clear();
 });
@@ -109,5 +110,45 @@ describe("IncidentLab frontend", () => {
     expect(await screen.findByRole("dialog", { name: "Generate a bounded repair?" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve repair generation" })).toBeEnabled();
     expect(screen.getByText("Review the diagnosis before generating a repair")).toBeInTheDocument();
+  });
+
+  it("surfaces diagnosis failure details and non-pending verification state on failed runs", async () => {
+    const run = {
+      schema_version: 1,
+      id: "22222222-2222-5222-8222-222222222222",
+      scenario_id: "inventory-underflow",
+      scenario_version: 1,
+      pinned_commit: "b".repeat(40),
+      workflow_id: "incidentlab-run-2",
+      state: "FAILED",
+      created_at: "2026-10-09T05:00:00Z",
+      updated_at: "2026-10-09T05:01:00Z",
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/api/runs/${run.id}`)) return jsonResponse(run);
+      if (url.endsWith(`/api/runs/${run.id}/events`)) {
+        return jsonResponse([
+          {
+            id: "ev-rej",
+            run_id: run.id,
+            kind: "diagnosis_rejected",
+            actor: "worker",
+            correlation_id: "c-1",
+            created_at: run.updated_at,
+            details: {
+              category: "DiagnosisError",
+              detail: "gap evidence cannot support a hypothesis: ['ev-gap']",
+            },
+          },
+        ]);
+      }
+      if (url.includes(`/api/runs/${run.id}/`)) return jsonResponse([]);
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    renderApp(`/runs/${run.id}`);
+    expect(await screen.findByText("Diagnosis failed validation")).toBeInTheDocument();
+    expect(screen.getByText(/gap evidence cannot support a hypothesis/)).toBeInTheDocument();
+    expect(screen.getByText("Not reached")).toBeInTheDocument();
   });
 });

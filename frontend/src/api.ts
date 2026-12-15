@@ -1,4 +1,3 @@
-import demoDataset from "./demo-data/dataset.json";
 import type {
   AuditEvent,
   EvidenceItem,
@@ -26,7 +25,7 @@ export class ApiError extends Error {
 
 export interface IncidentLabClient {
   scenarios(): Promise<ScenarioSummary[]>;
-  runs(state?: RunState): Promise<IncidentRun[]>;
+  runs(options?: { state?: RunState; limit?: number; offset?: number }): Promise<IncidentRun[]>;
   run(id: string): Promise<IncidentRun>;
   evidence(id: string): Promise<EvidenceItem[]>;
   hypotheses(id: string): Promise<Hypothesis[]>;
@@ -68,7 +67,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const liveApi: IncidentLabClient = {
   scenarios: () => request<ScenarioSummary[]>("/scenarios"),
-  runs: (state) => request<IncidentRun[]>(`/runs${state ? `?state=${state}` : ""}`),
+  runs: (options) => {
+    const params = new URLSearchParams();
+    if (options?.state) params.set("state", options.state);
+    if (options?.limit !== undefined && options.limit !== 50) {
+      params.set("limit", String(options.limit));
+    }
+    if (options?.offset) params.set("offset", String(options.offset));
+    const query = params.toString();
+    return request<IncidentRun[]>(`/runs${query ? `?${query}` : ""}`);
+  },
   run: (id) => request<IncidentRun>(`/runs/${id}`),
   evidence: (id) => request<EvidenceItem[]>(`/runs/${id}/evidence`),
   hypotheses: (id) => request<Hypothesis[]>(`/runs/${id}/hypotheses`),
@@ -120,9 +128,21 @@ type DemoDataset = {
   run_data: Record<string, DemoRunData>;
 };
 
-const saved = demoDataset as DemoDataset;
+let cachedDataset: DemoDataset | null = null;
+let datasetPromise: Promise<DemoDataset> | null = null;
 
-function savedRunData(id: string): DemoRunData {
+async function loadDemoDataset(): Promise<DemoDataset> {
+  if (cachedDataset) return cachedDataset;
+  if (!datasetPromise) {
+    datasetPromise = import("./demo-data/dataset.json").then((mod) => {
+      cachedDataset = mod.default as DemoDataset;
+      return cachedDataset;
+    });
+  }
+  return datasetPromise;
+}
+
+function savedRunData(saved: DemoDataset, id: string): DemoRunData {
   const value = saved.run_data[id];
   if (!value) throw new ApiError("Saved demonstration run not found", 404);
   return value;
@@ -183,7 +203,7 @@ function replayState(replay: DemoReplay, now = Date.now()): RunState {
   return "COMPLETED";
 }
 
-function replayRun(replay: DemoReplay): IncidentRun {
+function replayRun(saved: DemoDataset, replay: DemoReplay): IncidentRun {
   const template = saved.runs.find((run) => run.id === replay.templateRunId);
   if (!template) throw new ApiError("Saved replay template not found", 500);
   const state = replayState(replay);
@@ -203,8 +223,8 @@ function replayFor(id: string) {
   return replay;
 }
 
-function replayData(replay: DemoReplay): DemoRunData {
-  const template = savedRunData(replay.templateRunId);
+function replayData(saved: DemoDataset, replay: DemoReplay): DemoRunData {
+  const template = savedRunData(saved, replay.templateRunId);
   const state = replayState(replay);
   const evidenceVisible = !["CREATED", "REPRODUCING", "COLLECTING"].includes(state);
   const diagnosisVisible = !["CREATED", "REPRODUCING", "COLLECTING", "DIAGNOSING"].includes(state);
@@ -261,8 +281,8 @@ function replayData(replay: DemoReplay): DemoRunData {
   };
 }
 
-function demoRunData(id: string): DemoRunData {
-  return demoReplays.has(id) ? replayData(replayFor(id)) : savedRunData(id);
+function demoRunData(saved: DemoDataset, id: string): DemoRunData {
+  return demoReplays.has(id) ? replayData(saved, replayFor(id)) : savedRunData(saved, id);
 }
 
 function readOnly(): never {
@@ -270,22 +290,35 @@ function readOnly(): never {
 }
 
 export const demoApi: IncidentLabClient = {
-  scenarios: async () => saved.scenarios,
-  runs: async (state) => [...demoReplays.values()].map(replayRun).concat(saved.runs).filter((run) => !state || run.state === state),
+  scenarios: async () => (await loadDemoDataset()).scenarios,
+  runs: async (options) => {
+    const saved = await loadDemoDataset();
+    const all = [...demoReplays.values()]
+      .map((item) => replayRun(saved, item))
+      .concat(saved.runs)
+      .filter((run) => !options?.state || run.state === options.state);
+    const offset = options?.offset ?? 0;
+    const limit = options?.limit ?? all.length;
+    return all.slice(offset, offset + limit);
+  },
   run: async (id) => {
-    const run = demoReplays.has(id) ? replayRun(replayFor(id)) : saved.runs.find((item) => item.id === id);
+    const saved = await loadDemoDataset();
+    const run = demoReplays.has(id)
+      ? replayRun(saved, replayFor(id))
+      : saved.runs.find((item) => item.id === id);
     if (!run) throw new ApiError("Saved demonstration run not found", 404);
     return run;
   },
-  evidence: async (id) => demoRunData(id).evidence,
-  hypotheses: async (id) => demoRunData(id).hypotheses,
-  candidates: async (id) => demoRunData(id).candidates,
-  verifications: async (id) => demoRunData(id).verifications,
-  events: async (id) => demoRunData(id).events,
-  modelUsage: async (id) => demoRunData(id).model_usage,
+  evidence: async (id) => demoRunData(await loadDemoDataset(), id).evidence,
+  hypotheses: async (id) => demoRunData(await loadDemoDataset(), id).hypotheses,
+  candidates: async (id) => demoRunData(await loadDemoDataset(), id).candidates,
+  verifications: async (id) => demoRunData(await loadDemoDataset(), id).verifications,
+  events: async (id) => demoRunData(await loadDemoDataset(), id).events,
+  modelUsage: async (id) => demoRunData(await loadDemoDataset(), id).model_usage,
   createRun: async (scenarioId, idempotencyKey) => {
+    const saved = await loadDemoDataset();
     const existing = [...demoReplays.values()].find((item) => item.idempotencyKey === idempotencyKey);
-    if (existing) return replayRun(existing);
+    if (existing) return replayRun(saved, existing);
     const template = saved.runs.find((run) => run.scenario_id === scenarioId && run.state === "COMPLETED");
     if (!template) throw new ApiError("No saved replay is available for this scenario", 404);
     const replay: DemoReplay = {
@@ -297,7 +330,7 @@ export const demoApi: IncidentLabClient = {
     };
     demoReplays.set(replay.id, replay);
     persistDemoReplays();
-    return replayRun(replay);
+    return replayRun(saved, replay);
   },
   approve: async (id, actor, decision) => {
     const replay = demoReplays.get(id);
@@ -317,6 +350,7 @@ export const demoApi: IncidentLabClient = {
     return { run_id: id, cancel_requested: true };
   },
   artifactText: async (ref) => {
+    const saved = await loadDemoDataset();
     for (const data of Object.values(saved.run_data)) {
       const value = data.artifacts[ref];
       if (value !== undefined) return value;
@@ -324,8 +358,11 @@ export const demoApi: IncidentLabClient = {
     throw new ApiError("Saved artifact not found", 404);
   },
   reportUrl: (id, format) => {
-    const data = demoRunData(id);
-    const run = demoReplays.has(id) ? replayRun(replayFor(id)) : saved.runs.find((item) => item.id === id);
+    if (!cachedDataset) return "#";
+    const data = demoRunData(cachedDataset, id);
+    const run = demoReplays.has(id)
+      ? replayRun(cachedDataset, replayFor(id))
+      : cachedDataset.runs.find((item) => item.id === id);
     const content =
       format === "markdown"
         ? data.report_markdown

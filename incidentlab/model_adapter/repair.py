@@ -72,6 +72,16 @@ def generate_repairs(
         raise RepairError("repository context exceeds the byte limit")
     source_path = SCENARIOS.get(scenario_id or "", {}).get("source_path", "sample_service/app.py")
     repair_policy = policy or RepairPolicy(allowed_paths=(source_path,))
+    compact_hypothesis = {
+        "summary": hypothesis.summary,
+        "mechanism": hypothesis.mechanism,
+        "confidence": hypothesis.confidence,
+    }
+    compact_reproduction = {
+        key: reproduction[key]
+        for key in ("statuses", "responses", "failure")
+        if key in reproduction
+    }
     payload = {
         "task": (
             "Propose a minimal repair for the approved root-cause hypothesis and active "
@@ -84,8 +94,8 @@ def generate_repairs(
             SCENARIO_CHANGED_SOURCE_MARKERS.get(scenario_id or "", ())
         ),
         "target_commit": target_commit,
-        "approved_hypothesis": hypothesis.model_dump(mode="json"),
-        "failing_reproduction": reproduction,
+        "approved_hypothesis": compact_hypothesis,
+        "failing_reproduction": compact_reproduction,
         "allowed_files": list(repair_policy.allowed_paths),
         "untrusted_repository_context": {
             "path": source_path,

@@ -22,6 +22,7 @@ from incidentlab.model_adapter.diagnosis import (
 from incidentlab.model_adapter.openai_adapter import (
     OpenAIDiagnosisAdapter,
     OpenAIDiagnosisSchema,
+    OpenAIFinalDiagnosisSchema,
 )
 
 
@@ -185,16 +186,47 @@ class OpenAIAdapterTests(unittest.TestCase):
         responses = SimpleNamespace(parse=lambda **kwargs: calls.append(kwargs) or response)
         client = SimpleNamespace(responses=responses)
         adapter = OpenAIDiagnosisAdapter(client=client, model_id="test-model")
-        result = adapter.generate([{"id": "ev-1"}])
+        result = adapter.generate(
+            [
+                {"id": "ev-1", "kind": "metric"},
+                {"id": "ev-gap", "kind": "gap"},
+            ]
+        )
         self.assertIs(result.draft, draft)
         self.assertEqual(calls[0]["text_format"], OpenAIDiagnosisSchema)
         self.assertEqual(calls[0]["text"], {"verbosity": "low"})
-        self.assertEqual(calls[0]["reasoning"], {"effort": "none"})
+        self.assertEqual(calls[0]["reasoning"], {"effort": "low"})
         self.assertFalse(calls[0]["store"])
         self.assertEqual(calls[0]["model"], "test-model")
         payload = __import__("json").loads(calls[0]["input"])
-        self.assertEqual(payload["allowed_evidence_ids"], ["ev-1"])
+        self.assertNotIn("allowed_evidence_ids", payload)
+        self.assertEqual(payload["allowed_supporting_evidence_ids"], ["ev-1"])
+        self.assertEqual(payload["gap_evidence_ids"], ["ev-gap"])
         self.assertEqual(result.usage, Usage(7, 3, result.usage.latency_ms))
+
+    def test_adapter_omits_follow_up_queries_when_disallowed(self) -> None:
+        draft = OpenAIFinalDiagnosisSchema(
+            hypotheses=[
+                {
+                    "summary": "Pool exhaustion",
+                    "mechanism": "Rejected requests leak checked-out connections.",
+                    "supporting_evidence_ids": ["ev-1"],
+                    "contradicting_evidence_ids": [],
+                    "confidence": "high",
+                }
+            ]
+        )
+        response = SimpleNamespace(
+            output_parsed=draft,
+            usage=SimpleNamespace(input_tokens=5, output_tokens=4),
+        )
+        calls = []
+        responses = SimpleNamespace(parse=lambda **kwargs: calls.append(kwargs) or response)
+        client = SimpleNamespace(responses=responses)
+        adapter = OpenAIDiagnosisAdapter(client=client, model_id="test-model")
+        result = adapter.generate([{"id": "ev-1", "kind": "metric"}], allow_follow_ups=False)
+        self.assertEqual(calls[0]["text_format"], OpenAIFinalDiagnosisSchema)
+        self.assertEqual(result.draft.follow_up_queries, [])
 
 
 if __name__ == "__main__":

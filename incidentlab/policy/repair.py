@@ -239,6 +239,17 @@ class RepairPolicy:
                         "undefined_name",
                         f"patch removes the local binding for '{name}' while it is still used",
                     )
+                if (
+                    patched_symbol.is_local()
+                    and patched_symbol.is_assigned()
+                    and not patched_symbol.is_parameter()
+                    and not patched_symbol.is_referenced()
+                    and not name.startswith("_")
+                ):
+                    raise PolicyViolation(
+                        "unused_name",
+                        f"patch leaves local variable '{name}' assigned but unused",
+                    )
 
     def evaluate(self, draft: RepairCandidateDraft, pinned_source: str) -> PolicyDecision:
         digest = hashlib.sha256(draft.unified_diff.encode()).hexdigest()
