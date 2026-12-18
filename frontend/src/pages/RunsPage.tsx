@@ -1,5 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, ChevronRight, Play, RefreshCw, Search } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Box,
+  CheckCircle2,
+  ChevronRight,
+  Clock3,
+  Cpu,
+  GitCommitHorizontal,
+  Lock,
+  Play,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Workflow,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -111,100 +128,161 @@ export function RunsPage() {
 
   return (
     <AppShell>
-      <header className="topbar">
-        <div>
-          <h1>Incident runs</h1>
-          <p>Investigations, repair decisions, and verification outcomes.</p>
+      <header className="runs-hero">
+        <div className="runs-hero-inner">
+          <div className="runs-hero-top">
+            <div className="runs-hero-copy">
+              <span className="hero-eyebrow">
+                <span className="hero-eyebrow-dot" />
+                {isDemoMode ? "Interactive Replay Console" : "Durable SRE Control Plane"}
+              </span>
+              <h1>Incident runs</h1>
+              <p>
+                Reproduce controlled failures, collect SHA-256 verified telemetry, require human
+                approval, and validate patches in an isolated Docker sandbox.
+              </p>
+            </div>
+            <div className="runs-hero-cta">
+              <button
+                className="button button-primary button-hero"
+                type="button"
+                onClick={() => setShowCreate(true)}
+              >
+                <Play size={16} />{" "}
+                {isDemoMode ? "Start demo investigation" : "Start investigation"}
+              </button>
+              <span className="hero-cta-note">
+                {scenarios.data?.length ?? 4} fault scenarios · 7 mandatory sandbox gates
+              </span>
+            </div>
+          </div>
+          <div className="pipeline-bar" aria-label="Execution pipeline and trust boundaries">
+            <span className="pipeline-step">
+              <Workflow size={14} /> Temporal Replay
+            </span>
+            <ArrowRight className="pipeline-arrow" size={13} />
+            <span className="pipeline-step">
+              <Lock size={14} /> SHA-256 Evidence
+            </span>
+            <ArrowRight className="pipeline-arrow" size={13} />
+            <span className="pipeline-step">
+              <Cpu size={14} /> Cited Diagnosis
+            </span>
+            <ArrowRight className="pipeline-arrow" size={13} />
+            <span className="pipeline-step highlight-amber">
+              <ShieldCheck size={14} /> Human Approval
+            </span>
+            <ArrowRight className="pipeline-arrow" size={13} />
+            <span className="pipeline-step highlight-green">
+              <Box size={14} /> Isolated Sandbox
+            </span>
+          </div>
         </div>
-        <button className="button button-primary" type="button" onClick={() => setShowCreate(true)}>
-          <Play size={16} /> {isDemoMode ? "Start demo investigation" : "Start investigation"}
-        </button>
       </header>
       <div className="page-content">
         <section className="queue-summary" aria-label="Run summary">
           <button
             type="button"
-            className={filter === "AWAITING_REPAIR_APPROVAL" ? "queue-stat active" : "queue-stat"}
+            className={`queue-stat accent-warning${filter === "AWAITING_REPAIR_APPROVAL" ? " active" : ""}`}
             onClick={() =>
               setFilter((current) =>
                 current === "AWAITING_REPAIR_APPROVAL" ? "ALL" : "AWAITING_REPAIR_APPROVAL",
               )
             }
           >
+            <span className="queue-stat-head">
+              <span>Needs review</span>
+              <span className="queue-stat-icon tone-warning"><ShieldAlert size={14} /></span>
+            </span>
             <strong>{needsReview}</strong>
-            <span>Needs review</span>
+            <span className="queue-stat-note">Awaiting human gate</span>
           </button>
-          <div className="queue-stat">
+          <div className="queue-stat accent-active">
+            <span className="queue-stat-head">
+              <span>In progress</span>
+              <span className="queue-stat-icon tone-active"><Clock3 size={14} /></span>
+            </span>
             <strong>{running}</strong>
-            <span>In progress</span>
+            <span className="queue-stat-note">Active Temporal runs</span>
           </div>
           <button
             type="button"
-            className={filter === "COMPLETED" ? "queue-stat active" : "queue-stat"}
+            className={`queue-stat accent-success${filter === "COMPLETED" ? " active" : ""}`}
             onClick={() => setFilter((current) => (current === "COMPLETED" ? "ALL" : "COMPLETED"))}
           >
+            <span className="queue-stat-head">
+              <span>Completed</span>
+              <span className="queue-stat-icon tone-success"><CheckCircle2 size={14} /></span>
+            </span>
             <strong>{completed}</strong>
-            <span>Completed</span>
+            <span className="queue-stat-note">7/7 sandbox verified</span>
           </button>
           <button
             type="button"
-            className={filter === "NEEDS_ATTENTION" ? "queue-stat active" : "queue-stat"}
+            className={`queue-stat accent-danger${filter === "NEEDS_ATTENTION" ? " active" : ""}`}
             onClick={() =>
               setFilter((current) => (current === "NEEDS_ATTENTION" ? "ALL" : "NEEDS_ATTENTION"))
             }
           >
+            <span className="queue-stat-head">
+              <span>Needs attention</span>
+              <span className="queue-stat-icon tone-danger"><AlertTriangle size={14} /></span>
+            </span>
             <strong>{unsuccessful}</strong>
-            <span>Needs attention</span>
+            <span className="queue-stat-note">Fail-closed or rejected</span>
           </button>
         </section>
-        <section className="toolbar" aria-label="Run filters">
-          <label className="search-field">
-            <Search size={16} />
-            <span className="sr-only">Search runs</span>
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by scenario or run ID"
-            />
-          </label>
-          <label className="select-field">
-            <span>State</span>
-            <select value={filter} onChange={(event) => setFilter(event.target.value as RunFilter)}>
-              <option value="ALL">All states</option>
-              <option value="NEEDS_ATTENTION">Needs attention</option>
-              {Object.entries(stateLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label="Refresh runs"
-            onClick={() => {
-              setExtraRuns([]);
-              setExtraHasMore(null);
-              void runs.refetch();
-            }}
-          >
-            <RefreshCw size={16} />
-          </button>
-        </section>
+        <section className="runs-surface" aria-label="Run history">
+          <div className="toolbar surface-toolbar" aria-label="Run filters">
+            <label className="search-field">
+              <Search size={16} />
+              <span className="sr-only">Search runs</span>
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search by scenario or run ID"
+              />
+            </label>
+            <label className="select-field">
+              <span>State</span>
+              <select value={filter} onChange={(event) => setFilter(event.target.value as RunFilter)}>
+                <option value="ALL">All states</option>
+                <option value="NEEDS_ATTENTION">Needs attention</option>
+                {Object.entries(stateLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="icon-button"
+              type="button"
+              aria-label="Refresh runs"
+              onClick={() => {
+                setExtraRuns([]);
+                setExtraHasMore(null);
+                void runs.refetch();
+              }}
+            >
+              <RefreshCw size={16} />
+            </button>
+            <span className="surface-count">{visible.length} shown</span>
+          </div>
 
-        {runs.isLoading ? <PageLoader label="Loading incident runs" /> : null}
-        {runs.error ? <ErrorState error={runs.error} /> : null}
-        {!runs.isLoading && !runs.error && visible.length === 0 ? (
-          <EmptyState
-            icon={<Activity size={24} />}
-            title="No incident runs found"
-            detail="Start an investigation to reproduce the fixture and collect attributable evidence."
-          />
-        ) : null}
-        {visible.length ? (
-          <>
-            <div className="table-wrap">
+          {runs.isLoading ? <PageLoader label="Loading incident runs" /> : null}
+          {runs.error ? <div className="surface-pad"><ErrorState error={runs.error} /></div> : null}
+          {!runs.isLoading && !runs.error && visible.length === 0 ? (
+            <div className="surface-pad">
+              <EmptyState
+                icon={<Activity size={24} />}
+                title="No incident runs found"
+                detail="Start an investigation to reproduce the fixture and collect attributable evidence."
+              />
+            </div>
+          ) : null}
+          {visible.length ? (
+            <div className="table-scroll">
               <table className="runs-table">
                 <thead>
                   <tr>
@@ -234,7 +312,12 @@ export function RunsPage() {
                       <td>
                         <RunProgress state={run.state} />
                       </td>
-                      <td><code>{shortId(run.pinned_commit)}</code></td>
+                      <td>
+                        <span className="commit-pill">
+                          <GitCommitHorizontal size={13} />
+                          <code>{shortId(run.pinned_commit)}</code>
+                        </span>
+                      </td>
                       <td>{formatDate(run.updated_at)}</td>
                       <td>
                         <Link className="row-link" to={`/runs/${run.id}`} aria-label={`Open run ${run.id}`}>
@@ -246,15 +329,15 @@ export function RunsPage() {
                 </tbody>
               </table>
             </div>
-            {hasMore ? (
-              <div className="pagination-bar">
-                <span className="muted-copy">Showing {allRuns.length} runs</span>
-                <button className="button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>
-                  {loadingMore ? "Loading…" : "Load older runs"}
-                </button>
-              </div>
-            ) : null}
-          </>
+          ) : null}
+        </section>
+        {visible.length && hasMore ? (
+          <div className="pagination-bar">
+            <span className="muted-copy">Showing {allRuns.length} runs</span>
+            <button className="button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? "Loading…" : "Load older runs"}
+            </button>
+          </div>
         ) : null}
       </div>
 

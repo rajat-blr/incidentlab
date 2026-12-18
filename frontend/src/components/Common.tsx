@@ -1,10 +1,14 @@
 import {
   AlertTriangle,
+  Box,
   Check,
   CircleDot,
   Code2,
   LoaderCircle,
+  Lock,
   OctagonX,
+  ShieldCheck,
+  Workflow,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -54,7 +58,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="app-shell">
       <header className="app-header">
         <Link className="brand" to="/runs">
-          <span className="brand-mark">I</span>
+          <span className="brand-mark" aria-hidden="true">
+            <ShieldCheck size={16} strokeWidth={2.25} />
+          </span>
           <span>IncidentLab</span>
         </Link>
         <nav className="primary-nav" aria-label="Primary navigation">
@@ -78,6 +84,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         </aside>
       ) : null}
       <main className="main-shell">{children}</main>
+      <footer className="app-footer">
+        <span>IncidentLab · Evidence-backed incident diagnosis &amp; sandbox-verified repair</span>
+        <div className="app-footer-items">
+          <span><Workflow size={13} /> Temporal</span>
+          <span><Lock size={13} /> SHA-256 Artifacts</span>
+          <span><ShieldCheck size={13} /> Human Approval Gate</span>
+          <span><Box size={13} /> Isolated Sandbox</span>
+        </div>
+      </footer>
     </div>
   );
 }
@@ -91,7 +106,7 @@ export function RunProgress({ state }: { state: RunState }) {
     state === "CLOSED";
   const done = completedWorkflow ? stages.length : index >= 0 ? index : 0;
   return (
-    <div className="run-progress" aria-label={`${done} of ${stages.length} stages complete`}>
+    <div className={`run-progress tone-${statusTone(state)}`} aria-label={`${done} of ${stages.length} stages complete`}>
       <span><i style={{ width: `${(done / stages.length) * 100}%` }} /></span>
       <small>{done} of {stages.length}</small>
     </div>

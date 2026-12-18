@@ -7,8 +7,11 @@ export function DiffViewer({ diff }: { diff: string }) {
   return (
     <section className="diff-panel" aria-label="Unified diff">
       <div className="diff-head">
-        <span><FileCode2 size={15} /> Unified diff</span>
-        <span>{additions} additions · {deletions} deletions</span>
+        <span className="diff-head-title"><FileCode2 size={15} /> Unified diff</span>
+        <span className="diff-stats">
+          <span className="diff-stat-add">+{additions} additions</span>
+          <span className="diff-stat-del">-{deletions} deletions</span>
+        </span>
       </div>
       <pre>
         {lines.map((line, index) => (
