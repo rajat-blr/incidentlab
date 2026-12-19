@@ -19,3 +19,10 @@ evaluation-results/
 /work/
 docs/token-optimization.md
 docs/production-integration.md
+
+# OS and local video files
+.DS_Store
+*.mp4
+*.mov
+*.webm
+*.mkv
